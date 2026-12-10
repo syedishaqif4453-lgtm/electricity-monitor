@@ -143,7 +143,9 @@ def collect():
             old["time"] = now - timedelta(seconds=i * REFRESH_SECONDS)
             ss.rows.append(old)
         ss.kwh = sum(x["power"] for x in ss.rows) * REFRESH_SECONDS / 3_600_000
-    if not ss.rows or (now - ss.rows[-1]["time"]).total_seconds() >= REFRESH_SECONDS * 0.8:
+    changed = ss.get("last_scenario") != scenario  # react at once to a tap
+    ss.last_scenario = scenario
+    if changed or (now - ss.rows[-1]["time"]).total_seconds() >= REFRESH_SECONDS * 0.8:
         r = demo_reading()
         if ss.rows:
             gap = min((now - ss.rows[-1]["time"]).total_seconds(), 10)
