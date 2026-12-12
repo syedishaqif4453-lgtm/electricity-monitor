@@ -37,9 +37,14 @@ st.markdown("""
 .ok   {color:#19ffc6; border-color:#19ffc6; background:rgba(25,255,198,.08);}
 .warn {color:#ffc233; border-color:#ffc233; background:rgba(255,194,51,.10);}
 .bad  {color:#ff3b5c; border-color:#ff3b5c; background:rgba(255,59,92,.12); box-shadow:0 0 22px #ff3b5c88;}
-.grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-bottom:12px;}
-.tile {background:#09141b; border:1px solid #143b45; border-top:3px solid #19ffc6; border-radius:12px; padding:12px 14px;}
+.grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:6px;}
+.sec {color:#19ffc6; font-size:.85rem; font-weight:700; letter-spacing:3px; margin:14px 0 8px;}
+.grid.g4 {grid-template-columns:repeat(4,1fr);} .grid.g3 {grid-template-columns:repeat(3,1fr);}
+@media (max-width:760px) {.grid.g4 {grid-template-columns:repeat(2,1fr);} .grid.g3 {grid-template-columns:repeat(2,1fr);}}
+.tile {position:relative; background:linear-gradient(160deg,#0b1a22,#08121a); border:1px solid #143b45; border-top:3px solid #19ffc6; border-radius:12px; padding:12px 14px;}
 .tile span {color:#7fa9b5; font-size:.9rem; letter-spacing:1px;}
+.tile .ic {position:absolute; right:12px; top:10px; font-style:normal; font-size:1.3rem; opacity:.85;}
+.tile em {font-size:.95rem; color:#7fa9b5; font-style:normal; margin-left:6px; font-family:'Rajdhani',sans-serif;}
 .tile b {display:block; font-family:'Share Tech Mono',monospace; font-size:1.8rem; font-weight:400; color:#eafffb;}
 .tile.alarm {border-top-color:#ff3b5c;} .tile.alarm b {color:#ff3b5c;}
 .log {background:#09141b; border:1px solid #143b45; border-left:4px solid; border-radius:8px;
@@ -63,7 +68,7 @@ html {overflow-y:scroll;}
 .bar {flex:1; min-width:0; height:100%; display:flex; flex-direction:column; justify-content:flex-end; align-items:center;}
 .bar i {display:block; width:100%; background:#19ffc6; border-radius:3px 3px 0 0;}
 .bar span {font-size:.7rem; color:#7fa9b5; margin-top:3px;}
-.charts {display:grid; grid-template-columns:2fr 1fr; gap:10px;}
+.charts {margin-top:14px; display:grid; grid-template-columns:2fr 1fr; gap:10px;}
 @media (max-width:700px) {.charts {grid-template-columns:1fr;}}
 .panel {background:#09141b; border:1px solid #143b45; border-radius:12px; padding:12px 14px; min-width:0;}
 .ptitle {font-size:1.1rem; font-weight:700;}
@@ -234,8 +239,16 @@ def leak_gauge(leak):
             f'</svg><div class="scale">0 to 100 mA | alert above {leak_limit} mA</div></div>')
 
 
-def tile(label, value, alarm=False):
-    return f'<div class="tile {"alarm" if alarm else ""}"><span>{label}</span><b>{value}</b></div>'
+def tile(label, value, alarm=False, icon="", unit=""):
+    u = f"<em>{unit}</em>" if unit else ""
+    ic = f'<i class="ic">{icon}</i>' if icon else ""
+    return (f'<div class="tile {"alarm" if alarm else ""}">{ic}<span>{label}</span>'
+            f"<b>{value}{u}</b></div>")
+
+
+def section(title, tiles, cols=4):
+    return (f'<div class="sec">{title}</div><div class="grid g{cols}">'
+            + "".join(tiles) + "</div>")
 
 
 def usage_table(days):
@@ -285,30 +298,30 @@ def screen():
                 unsafe_allow_html=True)
 
     if page == "📡 Live Monitor":
-        st.markdown('<div class="grid">'
-                    + tile("VOLTAGE", f"{r['voltage']:.0f} V")
-                    + tile("CURRENT", f"{r['current']:.2f} A")
-                    + tile("POWER", f"{r['power']:.0f} W", r["power"] > power_limit)
-                    + tile("LEAKAGE", f"{r['leak']:.1f} mA", r["leak"] > leak_limit)
-                    + tile("ENERGY", f"{kwh:.3f} kWh")
-                    + tile("COST", f"₹ {kwh * tariff:.2f}")
-                    + tile("TODAY", f"{today_kwh:.2f} kWh")
-                    + tile("TODAY COST", f"₹ {today_kwh * tariff:.2f}")
-                    + tile("THIS MONTH", f"{month_kwh:.1f} kWh")
-                    + tile("MONTH COST", f"₹ {month_kwh * tariff:.0f}")
-                    + "</div>", unsafe_allow_html=True)
+        st.markdown(
+            section("LIVE READINGS", [
+                tile("VOLTAGE", f"{r['voltage']:.0f}", False, "🔌", "V"),
+                tile("CURRENT", f"{r['current']:.2f}", False, "〰️", "A"),
+                tile("POWER", f"{r['power']:.0f}", r["power"] > power_limit, "⚡", "W"),
+                tile("LEAKAGE", f"{r['leak']:.1f}", r["leak"] > leak_limit, "💧", "mA")])
+            + section("CONSUMPTION AND COST", [
+                tile("TODAY", f"{today_kwh:.2f}", False, "📅", "kWh"),
+                tile("TODAY COST", f"₹ {today_kwh * tariff:.2f}", False, "💰"),
+                tile("THIS MONTH", f"{month_kwh:.1f}", False, "🗓️", "kWh"),
+                tile("MONTH COST", f"₹ {month_kwh * tariff:.0f}", False, "💰")]),
+            unsafe_allow_html=True)
 
         st.markdown('<div class="charts">' + power_chart(d.tail(60)) + leak_gauge(float(r["leak"]))
                     + "</div>", unsafe_allow_html=True)
 
     elif page == "📅 Usage":
         st.markdown("### Daily and monthly usage")
-        st.markdown('<div class="grid">'
-                    + tile("TODAY ENERGY", f"{today_kwh:.2f} kWh")
-                    + tile("TODAY COST", f"₹ {today_kwh * tariff:.2f}")
-                    + tile("MONTH ENERGY", f"{month_kwh:.1f} kWh")
-                    + tile("MONTH COST", f"₹ {month_kwh * tariff:.0f}")
-                    + "</div>", unsafe_allow_html=True)
+        st.markdown(section("USED SO FAR", [
+            tile("TODAY ENERGY", f"{today_kwh:.2f}", False, "📅", "kWh"),
+            tile("TODAY COST", f"₹ {today_kwh * tariff:.2f}", False, "💰"),
+            tile("MONTH ENERGY", f"{month_kwh:.1f}", False, "🗓️", "kWh"),
+            tile("MONTH COST", f"₹ {month_kwh * tariff:.0f}", False, "💰")]),
+            unsafe_allow_html=True)
         if days.empty:
             st.info("No usage data for this month yet.")
         else:
@@ -316,11 +329,11 @@ def screen():
             end = datetime.now(IST)
             month_days = (end.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
             avg = month_kwh / n
-            st.markdown('<div class="grid">'
-                        + tile("AVERAGE PER DAY", f"{avg:.2f} kWh")
-                        + tile("PROJECTED MONTH", f"{avg * month_days.day:.0f} kWh")
-                        + tile("PROJECTED BILL", f"₹ {avg * month_days.day * tariff:.0f}")
-                        + "</div>", unsafe_allow_html=True)
+            st.markdown(section("ESTIMATE", [
+                tile("AVERAGE PER DAY", f"{avg:.2f}", False, "📊", "kWh"),
+                tile("PROJECTED MONTH", f"{avg * month_days.day:.0f}", False, "📈", "kWh"),
+                tile("PROJECTED BILL", f"₹ {avg * month_days.day * tariff:.0f}", False, "🧾")], 3),
+                unsafe_allow_html=True)
             st.markdown(usage_bars(days), unsafe_allow_html=True)
             st.markdown(usage_table(days), unsafe_allow_html=True)
             st.caption("Demo mode shows simulated history. With ThingSpeak it uses hourly "
@@ -336,12 +349,11 @@ def screen():
 
     else:
         st.markdown("### Consumption report")
-        st.markdown('<div class="grid">'
-                    + tile("ENERGY", f"{kwh:.3f} kWh")
-                    + tile("ESTIMATED COST", f"₹ {kwh * tariff:.2f}")
-                    + tile("PEAK POWER", f"{d['power'].max():.0f} W")
-                    + tile("ALERTS", len(ss.alerts), bool(ss.alerts))
-                    + "</div>", unsafe_allow_html=True)
+        st.markdown(section("SUMMARY", [
+            tile("ENERGY", f"{kwh:.3f}", False, "🔋", "kWh"),
+            tile("ESTIMATED COST", f"₹ {kwh * tariff:.2f}", False, "💰"),
+            tile("PEAK POWER", f"{d['power'].max():.0f}", False, "⚡", "W"),
+            tile("ALERTS", len(ss.alerts), bool(ss.alerts), "🚨")]), unsafe_allow_html=True)
         out = d.copy()
         out["time"] = out["time"].dt.strftime("%d-%m-%Y %H:%M:%S")
         out = out.round(2).iloc[::-1]
