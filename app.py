@@ -38,6 +38,15 @@ st.markdown("""
 .warn {color:#ffc233; border-color:#ffc233; background:rgba(255,194,51,.10);}
 .bad  {color:#ff3b5c; border-color:#ff3b5c; background:rgba(255,59,92,.12); box-shadow:0 0 22px #ff3b5c88;}
 .grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:6px;}
+.live {display:inline-flex; align-items:center; gap:10px; padding:6px 18px; border-radius:999px;
+  border:1px solid; font-weight:700; letter-spacing:3px; font-size:1rem; margin:2px 0 4px;}
+.live small {font-weight:500; letter-spacing:1px; font-size:.8rem; color:#7fa9b5;}
+.live.on {color:#19ffc6; border-color:#19ffc6; background:rgba(25,255,198,.08);}
+.live.off {color:#ff6b84; border-color:#ff3b5c; background:rgba(255,59,92,.10);}
+.dot2 {width:12px; height:12px; border-radius:50%; display:inline-block;}
+.live.on .dot2 {background:#19ffc6; animation:ping 1.4s infinite;}
+.live.off .dot2 {background:#ff3b5c;}
+@keyframes ping {0% {box-shadow:0 0 0 0 rgba(25,255,198,.75);} 70% {box-shadow:0 0 0 11px rgba(25,255,198,0);} 100% {box-shadow:0 0 0 0 rgba(25,255,198,0);}}
 .sec {color:#19ffc6; font-size:.85rem; font-weight:700; letter-spacing:3px; margin:14px 0 8px;}
 .grid.g4 {grid-template-columns:repeat(4,1fr);} .grid.g3 {grid-template-columns:repeat(3,1fr);}
 @media (max-width:760px) {.grid.g4 {grid-template-columns:repeat(2,1fr);} .grid.g3 {grid-template-columns:repeat(2,1fr);}}
@@ -104,7 +113,7 @@ if not LIVE and page == "📡 Live Monitor":
     st.caption("DEMO MODE: tap a condition to show it during your presentation")
     if "demo" not in ss:
         ss.demo = ss.get("scenario", "Normal")
-    ss.scenario = st.radio("Demo condition", ["Normal", "Leakage", "High usage"], key="demo",
+    ss.scenario = st.radio("Demo condition", ["Normal", "Leakage", "High usage", "Hardware offline"], key="demo",
                            horizontal=True, label_visibility="collapsed")
 scenario = ss.get("scenario", "Normal")
 
@@ -203,7 +212,8 @@ def collect():
         ss.kwh = sum(x["power"] for x in ss.rows) * REFRESH_SECONDS / 3_600_000
     changed = ss.get("last_scenario") != scenario  # react at once to a tap
     ss.last_scenario = scenario
-    if changed or (now - ss.rows[-1]["time"]).total_seconds() >= REFRESH_SECONDS * 0.8:
+    if scenario != "Hardware offline" and (
+            changed or (now - ss.rows[-1]["time"]).total_seconds() >= REFRESH_SECONDS * 0.8):
         r = demo_reading()
         if ss.rows:
             gap = min((now - ss.rows[-1]["time"]).total_seconds(), 10)
@@ -277,7 +287,9 @@ def screen():
         return
 
     r = d.iloc[-1]
-    if LIVE and (datetime.now(IST) - r["time"]).total_seconds() > 60:
+    offline = ((LIVE and (datetime.now(IST) - r["time"]).total_seconds() > 60)
+               or (not LIVE and scenario == "Hardware offline"))
+    if offline:
         state, css, note = "ESP32 OFFLINE", "warn", f"Last data: {r['time']:%d-%m %H:%M:%S}"
     else:
         state, css, note = classify(r["power"], r["leak"])
@@ -293,6 +305,14 @@ def screen():
     except Exception:
         days, today_kwh = pd.DataFrame(columns=["date", "kwh", "cost"]), 0.0
     month_kwh = float(days["kwh"].sum())
+
+    if offline:
+        badge = ('<div class="live off"><span class="dot2"></span>SYSTEM OFFLINE'
+                 '<small>hardware not sending data</small></div>')
+    else:
+        badge = ('<div class="live on"><span class="dot2"></span>SYSTEM ONLINE'
+                 f'<small>{"live ESP32 data" if LIVE else "demo mode"}</small></div>')
+    st.markdown(badge, unsafe_allow_html=True)
 
     st.markdown(f'<div class="status {css}">{state}<small>{note}</small></div>',
                 unsafe_allow_html=True)
