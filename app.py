@@ -59,6 +59,10 @@ div[role="radiogroup"] p, label p {color:#d8f6ff !important; font-weight:600;}
 [data-testid="stStatusWidget"] {display:none !important;}
 html {overflow-y:scroll;}
 .tile b {white-space:nowrap; font-variant-numeric:tabular-nums;}
+.bars {display:flex; align-items:flex-end; gap:3px; height:170px; padding-top:8px;}
+.bar {flex:1; min-width:0; height:100%; display:flex; flex-direction:column; justify-content:flex-end; align-items:center;}
+.bar i {display:block; width:100%; background:#19ffc6; border-radius:3px 3px 0 0;}
+.bar span {font-size:.7rem; color:#7fa9b5; margin-top:3px;}
 .charts {display:grid; grid-template-columns:2fr 1fr; gap:10px;}
 @media (max-width:700px) {.charts {grid-template-columns:1fr;}}
 .panel {background:#09141b; border:1px solid #143b45; border-radius:12px; padding:12px 14px; min-width:0;}
@@ -80,7 +84,7 @@ ss.setdefault("kwh", 0.0)
 ss.setdefault("last_state", "NORMAL")
 
 # ================= MENU =================
-page = st.radio("Menu", ["📡 Live Monitor", "🚨 Alerts", "📑 Report"],
+page = st.radio("Menu", ["📡 Live Monitor", "📅 Usage", "🚨 Alerts", "📑 Report"],
                 horizontal=True, label_visibility="collapsed")
 
 with st.expander("⚙️ Settings"):
@@ -121,6 +125,55 @@ def thingspeak():
     d["time"] = pd.to_datetime(d["time"], utc=True).dt.tz_convert(IST)
     d["power"] = d["voltage"] * d["current"]
     return d[["time", "voltage", "current", "power", "leak"]]
+
+
+def daily_from_hourly(d):
+    """Hourly average readings -> kWh per day. Average watts over one hour = Wh."""
+    d = d.dropna(subset=["voltage", "current"]).copy()
+    d["kwh"] = d["voltage"] * d["current"] / 1000
+    d["date"] = d["time"].dt.date
+    return d.groupby("date", as_index=False)["kwh"].sum()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def thingspeak_month():
+    url = (f"https://api.thingspeak.com/channels/{THINGSPEAK_CHANNEL_ID}/feeds.csv"
+           f"?api_key={THINGSPEAK_READ_KEY}&days=31&average=60")
+    d = pd.read_csv(url).rename(columns={"created_at": "time", "field1": "voltage",
+                                         "field2": "current"})
+    d["time"] = pd.to_datetime(d["time"], utc=True).dt.tz_convert(IST)
+    return daily_from_hourly(d)
+
+
+def usage():
+    """Energy (kWh) for every day of this month so far, plus today's date."""
+    now = datetime.now(IST)
+    today = now.date()
+    if LIVE:
+        days = thingspeak_month()
+    else:  # simulated history so the demo has something to show
+        rows = []
+        for n in range(1, today.day + 1):
+            day = today.replace(day=n)
+            kwh = power_limit * 0.6 / 1000 * random.Random(day.toordinal()).uniform(8, 12)
+            if day == today:
+                kwh = kwh * (now.hour + now.minute / 60) / 24 + ss.kwh
+            rows.append(dict(date=day, kwh=kwh))
+        days = pd.DataFrame(rows)
+    days = days[pd.to_datetime(days["date"]).dt.month == today.month].copy()
+    days["cost"] = days["kwh"] * tariff
+    today_kwh = float(days.loc[days["date"] == today, "kwh"].sum())
+    return days, today_kwh
+
+
+def usage_bars(days):
+    top = max(days["kwh"].max(), 0.001)
+    bars = "".join(
+        f'<div class="bar"><i style="height:{max(v / top * 100, 2):.0f}%" title="{v:.2f} kWh"></i>'
+        f'<span>{d.day}</span></div>' for d, v in zip(days["date"], days["kwh"]))
+    return ('<div class="panel"><div class="ptitle">Energy used each day this month (kWh)</div>'
+            f'<div class="scale">tallest bar = {top:.2f} kWh | numbers below = day of month</div>'
+            f'<div class="bars">{bars}</div></div>')
 
 
 def classify(power, leak):
@@ -185,6 +238,14 @@ def tile(label, value, alarm=False):
     return f'<div class="tile {"alarm" if alarm else ""}"><span>{label}</span><b>{value}</b></div>'
 
 
+def usage_table(days):
+    t = days.copy()
+    t["date"] = pd.to_datetime(t["date"]).dt.strftime("%d-%m-%Y")
+    t = t.rename(columns={"date": "Date", "kwh": "Energy (kWh)", "cost": "Cost (Rs)"})
+    t = t.round(2).iloc[::-1]
+    return '<div class="scroll">' + t.to_html(index=False, border=0) + "</div>"
+
+
 def alert_box(a):
     return (f'<div class="log {a["css"]}">{a["time"]} | <b>{a["state"]}</b> | '
             f'{a["power"]} W | leak {a["leak"]} mA</div>')
@@ -214,6 +275,12 @@ def screen():
         st.toast(state, icon="🚨")
     ss.last_state = state
 
+    try:
+        days, today_kwh = usage()
+    except Exception:
+        days, today_kwh = pd.DataFrame(columns=["date", "kwh", "cost"]), 0.0
+    month_kwh = float(days["kwh"].sum())
+
     st.markdown(f'<div class="status {css}">{state}<small>{note}</small></div>',
                 unsafe_allow_html=True)
 
@@ -225,10 +292,40 @@ def screen():
                     + tile("LEAKAGE", f"{r['leak']:.1f} mA", r["leak"] > leak_limit)
                     + tile("ENERGY", f"{kwh:.3f} kWh")
                     + tile("COST", f"₹ {kwh * tariff:.2f}")
+                    + tile("TODAY", f"{today_kwh:.2f} kWh")
+                    + tile("TODAY COST", f"₹ {today_kwh * tariff:.2f}")
+                    + tile("THIS MONTH", f"{month_kwh:.1f} kWh")
+                    + tile("MONTH COST", f"₹ {month_kwh * tariff:.0f}")
                     + "</div>", unsafe_allow_html=True)
 
         st.markdown('<div class="charts">' + power_chart(d.tail(60)) + leak_gauge(float(r["leak"]))
                     + "</div>", unsafe_allow_html=True)
+
+    elif page == "📅 Usage":
+        st.markdown("### Daily and monthly usage")
+        st.markdown('<div class="grid">'
+                    + tile("TODAY ENERGY", f"{today_kwh:.2f} kWh")
+                    + tile("TODAY COST", f"₹ {today_kwh * tariff:.2f}")
+                    + tile("MONTH ENERGY", f"{month_kwh:.1f} kWh")
+                    + tile("MONTH COST", f"₹ {month_kwh * tariff:.0f}")
+                    + "</div>", unsafe_allow_html=True)
+        if days.empty:
+            st.info("No usage data for this month yet.")
+        else:
+            n = len(days)
+            end = datetime.now(IST)
+            month_days = (end.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+            avg = month_kwh / n
+            st.markdown('<div class="grid">'
+                        + tile("AVERAGE PER DAY", f"{avg:.2f} kWh")
+                        + tile("PROJECTED MONTH", f"{avg * month_days.day:.0f} kWh")
+                        + tile("PROJECTED BILL", f"₹ {avg * month_days.day * tariff:.0f}")
+                        + "</div>", unsafe_allow_html=True)
+            st.markdown(usage_bars(days), unsafe_allow_html=True)
+            st.markdown(usage_table(days), unsafe_allow_html=True)
+            st.caption("Demo mode shows simulated history. With ThingSpeak it uses hourly "
+                       "averages of the stored readings (an estimate)." if not LIVE else
+                       "Estimated from hourly averages of readings stored in ThingSpeak.")
 
     elif page == "🚨 Alerts":
         st.markdown(f"### Alert history ({len(ss.alerts)})")
